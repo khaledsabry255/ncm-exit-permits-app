@@ -1022,8 +1022,10 @@
     openForm(state.form.id);
   });
 
-  $('btn-png').addEventListener('click', function () { exportAs('png'); });
-  $('btn-pdf').addEventListener('click', function () { exportAs('pdf'); });
+  /* نسخة الكمبيوتر مفيهاش الزرارين دول (عندها «حفظ ورد») */
+  var bPng = $('btn-png'), bPdf = $('btn-pdf');
+  if (bPng) bPng.addEventListener('click', function () { exportAs('png'); });
+  if (bPdf) bPdf.addEventListener('click', function () { exportAs('pdf'); });
 
   /* للاختبار من الكمبيوتر */
   window.__state = state;
@@ -1037,6 +1039,7 @@
     renderHome: renderHome,
     renderForm: renderForm,
     renderPreview: renderPreview,
+    sheetData: sheetData,
     exportAs: exportAs,
     refreshNoIfTaken: refreshNoIfTaken,
     updateNextBtn: updateNextBtn,
