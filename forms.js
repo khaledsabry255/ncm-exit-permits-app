@@ -56,7 +56,7 @@ window.FORMS = [
     purpose: 'التخلص الأمن من المخلفات',
     items: [{
       desc: 'Concrete Water / المخلفات الخرسانية', qty: '',
-      noReturn: 'بدون عوده', ret: '---------------', retDate: '-----------------',
+      noReturn: 'بدون عوده', ret: '×', retDate: '×',
       note: 'Non - Hazardous Solid water\nمخلفات صلبة غير خطرة'
     }],
     sigTitles: [
@@ -78,7 +78,7 @@ window.FORMS = [
     purpose: 'التخلص الأمن من المخلفات',
     items: [{
       desc: 'Waste Water / مخلفات مياه الصرف', qty: '',
-      noReturn: 'بدون عوده', ret: '----------------', retDate: '---------------',
+      noReturn: 'بدون عوده', ret: '×', retDate: '×',
       note: 'Hazardous Waste water\nمخلفات سائلة خطرة'
     }],
     sigTitles: [
@@ -100,7 +100,7 @@ window.FORMS = [
     purpose: 'التخلص الأمن من المخلفات',
     items: [{
       desc: 'General Water / المخلفات العامة', qty: '',
-      noReturn: 'بدون عوده', ret: '---------------', retDate: '-----------------',
+      noReturn: 'بدون عوده', ret: '×', retDate: '×',
       note: 'Non - Hazardous Solid water\nمخلفات صلبة غير خطرة'
     }],
     sigTitles: [
