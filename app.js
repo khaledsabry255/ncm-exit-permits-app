@@ -230,6 +230,12 @@
       if (last === null || last === undefined || last === '') return;
       var mine = noVal(no), theirs = noVal(String(last));
       if (mine === null || theirs === null || mine > theirs) return;
+      /* الرقم مكتوب بإيده: خالد بيعيد تصريح اتعمل غلط بنفس رقمه (طلبه) —
+         فبيتساب ، والسجل المشترك مبيرجعش لورا فالأرقام الجاية مش بتتأثر */
+      if (state.manualNo) {
+        toast('رقم ' + no + ' اتعمل قبل كده — التصريح ده هيبقى مكانه');
+        return;
+      }
       var fixed = bumpNo(String(last));
       if (!fixed || fixed === state.data.appNo) return;
       state.data.appNo = fixed;
@@ -260,6 +266,7 @@
     };
     state.rows = 1; // التصريح العام والإقرارات بيبدأوا بصنف واحد
     state.saved = false;
+    state.manualNo = false;
     document.body.style.setProperty('--c', f.color);
     renderForm();
     show('form');
@@ -629,6 +636,8 @@
         }
         AR_DIGITS.lastIndex = 0;
         state.saved = false;
+        // كتب رقم التصريح بإيده (زي إنه يعيد تصريح اتعمل غلط بنفس رقمه) — الرقم ده بيتساب زي ما هو
+        if (inp.getAttribute('data-k') === 'appNo') state.manualNo = true;
         setPath(state.data, inp.getAttribute('data-k'), inp.value);
         if (inp.type === 'date') {
           inp.parentNode.querySelector('.dv').textContent = fmtDate(inp.value);
@@ -939,11 +948,22 @@
      ويتغيّر فيه حاجات بسيطة. (الموبايل مبيناديهاش) */
   function nextNo() {
     if (!state.form || state.form.kind === 'decl') return;
+    var inp = el.form.querySelector('[data-k="appNo"]');
+    state.saved = false;
+    if (state.manualNo && SY) {
+      /* كان بيعيد تصريح قديم برقمه — اللي بعده مش رقمه + 1 (ده متاخد) ،
+         ده الرقم الجاي من السجل المشترك */
+      state.manualNo = false;
+      state.data.appNo = '';
+      if (inp) inp.value = '';
+      if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
+      fillSharedNo(state.form, state.formSeq);
+      return;
+    }
+    state.manualNo = false;
     var n = bumpNo(state.data.appNo);
     if (!n) return;
     state.data.appNo = n;
-    state.saved = false;
-    var inp = el.form.querySelector('[data-k="appNo"]');
     if (inp) inp.value = n;
     if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
   }
@@ -1018,7 +1038,8 @@
      ولو لسه متحفظش بيستنى لمسة تانية عشان اللي مكتوب ميروحش. */
   function updateNextBtn() {
     var decl = state.form.kind === 'decl';
-    var no = decl ? '' : (state.saved ? bumpNo(state.data.appNo) : toEn(String(state.data.appNo || '').trim()));
+    var no = decl ? '' : (state.saved ? (state.manualNo ? '' : bumpNo(state.data.appNo))
+                                      : toEn(String(state.data.appNo || '').trim()));
     el.nextLabel.textContent = (decl ? 'إقرار جديد' : 'تصريح جديد') + (no ? ' رقم ' + no : '');
   }
   var nextArmed = 0;
