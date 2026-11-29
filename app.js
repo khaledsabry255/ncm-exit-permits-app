@@ -934,6 +934,20 @@
     if (state.screen === 'preview') updateNextBtn();
   }
 
+  /* نسخة الكمبيوتر بعد الطباعة (طلب خالد): البيانات تفضل زي ما هي
+     والرقم بس بيبقى اللي بعده — عشان التصريح اللي جاي غالباً نفس البيانات
+     ويتغيّر فيه حاجات بسيطة. (الموبايل مبيناديهاش) */
+  function nextNo() {
+    if (!state.form || state.form.kind === 'decl') return;
+    var n = bumpNo(state.data.appNo);
+    if (!n) return;
+    state.data.appNo = n;
+    state.saved = false;
+    var inp = el.form.querySelector('[data-k="appNo"]');
+    if (inp) inp.value = n;
+    if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
+  }
+
   function exportAs(kind) {
     if (state.busy || !state.canvas) return;
     state.busy = true;
@@ -1044,6 +1058,7 @@
     refreshNoIfTaken: refreshNoIfTaken,
     updateNextBtn: updateNextBtn,
     markSaved: markSaved,
+    nextNo: nextNo,
     fileName: fileName,
     toast: toast
   };
