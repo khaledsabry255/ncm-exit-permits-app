@@ -187,13 +187,20 @@
   var claimWait = Promise.resolve();   // آخر رقم اتبعت لسه في السكة
 
   // الرقم ده اتعمل — التصريح اللي بعده ياخد اللي بعده
-  function rememberNo() {
-    var f = state.form;
+  function rememberNo() { claimNo(state.form, state.data.appNo); }
+
+  /* بيسجّل رقم معيّن لنوع معيّن — مش لازم يكون اللي على الشاشة دلوقتي
+     (الكمبيوتر: الطباعة بتاخد 10 ثواني وممكن يكون فتح تصريح تاني في النص) */
+  function claimNo(f, no) {
     if (!f || f.kind === 'decl') return;
-    var no = toEn(String(state.data.appNo || '').trim());
+    no = toEn(String(no || '').trim());
     if (!/\d/.test(no)) return;
-    state.claimed = no;
-    try { localStorage.setItem(LS_LASTNO + f.id, no); } catch (e) {}
+    if (state.form === f) state.claimed = no;
+    try {
+      var prev = localStorage.getItem(LS_LASTNO + f.id);
+      var pv = noVal(prev), nv = noVal(no);
+      if (pv === null || nv === null || nv >= pv) localStorage.setItem(LS_LASTNO + f.id, no);
+    } catch (e) {}
     if (!SY) return;
     claimWait = syncCall('exitp_no_used', { p_form: f.id, p_no: no })
       .catch(function () { pendAdd(f.id, no); });
@@ -265,7 +272,7 @@
       sigTitles: clone(f.sigTitles || [])
     };
     state.rows = 1; // التصريح العام والإقرارات بيبدأوا بصنف واحد
-    state.saved = false;
+    state.saved = false; state.carried = false;
     state.manualNo = false;
     document.body.style.setProperty('--c', f.color);
     renderForm();
@@ -588,7 +595,7 @@
 
   function addRow() {
     if (state.rows >= state.data.items.length) return;
-    state.saved = false;
+    state.saved = false; state.carried = false;
     state.rows++;
     var y = window.scrollY;
     renderForm(true, state.rows - 1);
@@ -603,7 +610,7 @@
 
   // حذف صف: اللي بعده بيطلع مكانه
   function delRow(i) {
-    state.saved = false;
+    state.saved = false; state.carried = false;
     state.data.items.splice(i, 1);
     state.data.items.push(emptyItem());
     state.rows--;
@@ -635,7 +642,7 @@
           try { inp.setSelectionRange(pos, pos); } catch (e) {}
         }
         AR_DIGITS.lastIndex = 0;
-        state.saved = false;
+        state.saved = false; state.carried = false;
         // كتب رقم التصريح بإيده (زي إنه يعيد تصريح اتعمل غلط بنفس رقمه) — الرقم ده بيتساب زي ما هو
         if (inp.getAttribute('data-k') === 'appNo') state.manualNo = true;
         setPath(state.data, inp.getAttribute('data-k'), inp.value);
@@ -665,7 +672,7 @@
           return o.ar === sel.value;
         })[0];
         if (!hit) return;
-        state.saved = false;
+        state.saved = false; state.carried = false;
         state.data.sigTitles[i].en = hit.en;
         var box = el.form.querySelector('[data-en="' + i + '"]');
         if (box) box.textContent = hit.en;
@@ -703,7 +710,7 @@
       Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
         b.addEventListener('click', function () {
           var it = state.data.items[i];
-          state.saved = false;
+          state.saved = false; state.carried = false;
           it.mode = it.mode === b.getAttribute('data-v') ? '' : b.getAttribute('data-v');
           Array.prototype.forEach.call(seg.querySelectorAll('button'), function (x) {
             x.classList.toggle('on', x.getAttribute('data-v') === it.mode);
@@ -950,6 +957,7 @@
     if (!state.form || state.form.kind === 'decl') return;
     var inp = el.form.querySelector('[data-k="appNo"]');
     state.saved = false;
+    state.carried = true;   // البيانات دي اتطبعت واتحفظت فعلاً — «تصريح جديد» ميسألش
     if (state.manualNo && SY) {
       /* كان بيعيد تصريح قديم برقمه — اللي بعده مش رقمه + 1 (ده متاخد) ،
          ده الرقم الجاي من السجل المشترك */
@@ -1046,7 +1054,7 @@
   el.next.addEventListener('click', function () {
     // اللمسة التانية لازم تكون مقصودة: مش لمستين ورا بعض بالغلط ، ومش بعد وقت طويل
     var gap = Date.now() - nextArmed;
-    if (!state.saved && (gap < 400 || gap > 5000)) {
+    if (!state.saved && !state.carried && (gap < 400 || gap > 5000)) {
       if (gap > 5000) {
         nextArmed = Date.now();
         toast('لسه متحفظش — دوس تاني لو عايز تبدأ واحد جديد');
@@ -1079,6 +1087,7 @@
     refreshNoIfTaken: refreshNoIfTaken,
     updateNextBtn: updateNextBtn,
     markSaved: markSaved,
+    claimNo: claimNo,
     nextNo: nextNo,
     fileName: fileName,
     toast: toast
