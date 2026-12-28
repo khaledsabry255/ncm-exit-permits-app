@@ -59,14 +59,16 @@
     return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
       .replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
-  function toast(msg) {
+  function toast(msg, ms) {
     el.toast.textContent = msg;
     el.toast.classList.add('on');
     clearTimeout(el.toast._t);
-    el.toast._t = setTimeout(function () { el.toast.classList.remove('on'); }, 2200);
+    el.toast._t = setTimeout(function () { el.toast.classList.remove('on'); }, ms || 2200);
   }
-  function todayISO() {
+  // تاريخ النهارده (0) أو بعده بكام يوم
+  function dayISO(add) {
     var d = new Date();
+    d.setDate(d.getDate() + add);
     return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
   }
   function pad(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
@@ -123,14 +125,15 @@
   var LS_PEND = 'exitpermit.pending';
   var SY = (window.SYNC && window.SYNC.url && window.SYNC.key) ? window.SYNC : null;
 
-  // بيزوّد واحد على آخر رقم في النص ، والأصفار اللي قدامه زي ما هي (001 ← 002)
-  function bumpNo(s) {
+  // بيزوّد (أو ينقّص) على آخر رقم في النص ، والأصفار اللي قدامه زي ما هي (001 ← 002)
+  function stepNo(s, by) {
     var m = toEn(String(s == null ? '' : s).trim()).match(/^(.*?)(\d+)(\D*)$/);
-    if (!m) return '';
-    var n = String(Number(m[2]) + 1);
-    while (n.length < m[2].length) n = '0' + n;
+    if (!m || Number(m[2]) + by < 1) return '';
+    var n = String(Number(m[2]) + by);
+    if (m[2].charAt(0) === '0') while (n.length < m[2].length) n = '0' + n;
     return m[1] + n + m[3];
   }
+  function bumpNo(s) { return stepNo(s, 1); }
 
   // قيمة الرقم نفسه للمقارنة (نفس الجزء اللي bumpNo بيزوّده)
   function noVal(s) {
@@ -139,6 +142,36 @@
   }
 
   function startNoOf(f) { return f.startNo == null ? '' : String(f.startNo); }
+
+  /* الرقم اللي السجل بيتعامل معاه = اللي في الخانة. نسخة الكمبيوتر ممكن يكون فيها
+     كذا تصريح ورا بعض (pc.js) ، فبتبدّل الاتنين دول: الرقم بيتحط على أولهم والباقي بيمشي وراه */
+  var appNo = {
+    get: function () { return String(state.data.appNo || '').trim(); },
+    set: function (v) {
+      state.data.appNo = v;
+      var inp = el.form.querySelector('[data-k="appNo"]');
+      if (inp) inp.value = v;
+    }
+  };
+
+  /* آخر رقم اتعمل حسب اللي نعرفه (للتنبيه بس): من السيرفر لو رد على التصريح ده ،
+     وإلا آخر حاجة اتعرفت على الجهاز ده — عشان التنبيه يشتغل والنت قاطع كمان */
+  var LS_SEEN = 'exitpermit.seenNo.';
+  function noteLast(f, last) {
+    last = String(last == null || last === '' ? 0 : last);
+    state.last = { seq: state.formSeq, no: last };
+    try { localStorage.setItem(LS_SEEN + f.id, last); } catch (e) {}
+  }
+  function lastKnown(f) {
+    if (state.last && state.last.seq === state.formSeq) return { no: state.last.no, sure: true };
+    var best = null;
+    [LS_SEEN, LS_LASTNO].forEach(function (k) {
+      var v = null;
+      try { v = localStorage.getItem(k + f.id); } catch (e) {}
+      if (noVal(v) !== null && (best === null || noVal(v) > noVal(best))) best = v;
+    });
+    return best === null ? null : { no: best, sure: !SY };
+  }
 
   function nextNoFor(f) {
     if (f.kind === 'decl') return '';            // الإقرارات ملهاش أرقام
@@ -203,7 +236,10 @@
     if (!f || f.kind === 'decl') return;
     no = toEn(String(no || '').trim());
     if (!/\d/.test(no)) return;
-    if (state.form === f) state.claimed = no;
+    if (state.form === f) {
+      state.claimed = no;
+      if (state.last && noVal(no) > noVal(state.last.no)) state.last.no = no;
+    }
     try {
       var prev = localStorage.getItem(LS_LASTNO + f.id);
       var pv = noVal(prev), nv = noVal(no);
@@ -224,11 +260,10 @@
       pendList().forEach(function (p) {
         if (p[0] === f.id && noVal(p[1]) !== null && !(noVal(last) >= noVal(p[1]))) last = p[1];
       });
+      noteLast(f, last);
       var no = (last === null || last === undefined || last === '') ? startNoOf(f) : bumpNo(String(last));
-      if (String(state.data.appNo || '').trim()) return;   // كتب رقم بإيده قبل ما الرد يوصل
-      state.data.appNo = no;
-      var inp = el.form.querySelector('[data-k="appNo"]');
-      if (inp && !inp.value) inp.value = no;
+      if (appNo.get()) return;   // كتب رقم بإيده قبل ما الرد يوصل
+      appNo.set(no);
       // لو كان سابق الرد وفتح الورقة ، تترسم تاني بالرقم
       if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
     }).catch(function () {
@@ -248,11 +283,12 @@
   function refreshNoIfTaken() {
     var f = state.form;
     if (!SY || !f || f.kind === 'decl' || state.saved) return Promise.resolve();
-    var no = toEn(String(state.data.appNo || '').trim());
+    var no = toEn(appNo.get());
     if (!/\d/.test(no) || no === state.claimed) return Promise.resolve();
     var seq = state.formSeq;
     return syncCall('exitp_no_get', { p_form: f.id }).then(function (last) {
       if (seq !== state.formSeq || state.form !== f || state.saved) return;
+      noteLast(f, last);
       if (last === null || last === undefined || last === '') return;
       var mine = noVal(no), theirs = noVal(String(last));
       if (mine === null || theirs === null || mine > theirs) return;
@@ -263,10 +299,8 @@
         return;
       }
       var fixed = bumpNo(String(last));
-      if (!fixed || fixed === state.data.appNo) return;
-      state.data.appNo = fixed;
-      var inp = el.form.querySelector('[data-k="appNo"]');
-      if (inp) inp.value = fixed;
+      if (!fixed || fixed === no) return;
+      appNo.set(fixed);
       toast('رقم ' + no + ' اتاخد — بقى ' + fixed);
       if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
     }).catch(function () {});
@@ -283,7 +317,7 @@
     state.data = {
       // السجل المشترك: الخانة بتفضل فاضية لحد ما الرقم يوصل من السيرفر
       appNo: SY ? '' : nextNoFor(f),
-      date: todayISO(),
+      date: dayISO(0),
       unloadPlace: f.unloadPlace,
       purpose: f.purpose,
       items: clone(f.items),
@@ -292,7 +326,7 @@
     };
     state.rows = 1; // التصريح العام والإقرارات بيبدأوا بصنف واحد
     state.saved = false; state.carried = false;
-    state.manualNo = false;
+    state.manualNo = false; state.noOk = false;
     state.drvPicked = !!f.askDriver;   // الردش: أي سائق على الشاشة هو اللي اختاره
     document.body.style.setProperty('--c', f.color);
     renderForm();
@@ -311,7 +345,12 @@
       // التقويم بتاع الموبايل بيكتب بأرقام عربي، فاحنا اللي بنعرض التاريخ بأرقام إنجليزي
       return '<div class="f"><label>' + label + '</label><div class="datebox">' +
         '<span class="dv">' + fmtDate(value) + '</span>' +
-        '<input type="date" value="' + esc(value) + '"' + attrs + '></div></div>';
+        '<input type="date" value="' + esc(value) + '"' + attrs + '></div>' +
+        // أيام الشغل بتتطبع قبلها بيوم أو اتنين (الخميس للجمعة والسبت) — طلب خالد 28/12
+        '<div class="seg days">' + ['النهارده', 'بكرة', 'بعد بكرة'].map(function (t, i) {
+          return '<button type="button" data-day="' + i + '"' + (value === dayISO(i) ? ' class="on"' : '') +
+            '>' + t + '</button>';
+        }).join('') + '</div></div>';
     }
     if (opts.area) {
       input = '<textarea rows="2"' + attrs + '>' + esc(value) + '</textarea>';
@@ -491,10 +530,17 @@
   // لو هو واقف على نفس التصريح والبيانات لسه ما اتلمستش ، بتتحدّث قدامه
   function driversArrived(f, before) {
     if (state.screen === 'home') return;
-    var cur = state.data.driver, was = findDrv(before, cur.name);
-    if (was && sameDriver(was, cur) && !state.saved && !state.busy) {   // كتب حاجة بإيده — متلمسهاش
+    function newer(cur) {
+      var was = findDrv(before, cur.name);
+      if (!was || !sameDriver(was, cur)) return null;      // كتب حاجة بإيده — متلمسهاش
       var now = findDrv(driversOf(f), cur.name) || (state.drvPicked ? null : defaultDriver(f));
-      if (now && !sameDriver(now, cur)) {
+      return now && !sameDriver(now, cur) ? now : null;
+    }
+    if (!state.saved && !state.busy) {
+      // نسخة الكمبيوتر: باقي التصاريح اللي مجهّزها مع ده (pc.js)
+      (window.__others ? window.__others() : []).forEach(function (d) { d.driver = newer(d.driver) || d.driver; });
+      var now = newer(state.data.driver);
+      if (now) {
         setDriver(now);
         if (state.screen === 'preview') renderPreview();
         toast('بيانات السائق اتغيّرت من جهاز تاني');
@@ -533,6 +579,7 @@
       if (box) box.value = state.data.driver[k];
     });
     drvRefresh();
+    showIssues();
   }
 
   /* مسح اسم السائق = مسح كل بياناته (طلب خالد 28/12) — عشان بيانات سائق
@@ -544,6 +591,7 @@
       if (box) box.value = state.data.driver[k];
     });
     drvRefresh();
+    showIssues();
   }
   function anyDriver(name) {
     var hit = findDrv(driversOf(state.form), name);
@@ -605,7 +653,7 @@
   function saveDriver() {
     var f = state.form, d = cleanDriver(state.data.driver);
     var old = findDrv(driversOf(f), d.name);
-    if (!d.name) return;
+    if (!d.name || needFix(true)) return;      // القائمة مشتركة — الرقم الناقص هيوصل للكل
     if (!drvChange(f.id, d, false)) { toast('مش قادر يحفظ'); return; }
     lsSet(LS_DLAST + f.id, d.name);
     $('drv-pick').blur();
@@ -642,6 +690,86 @@
     var box = el.form.querySelector('.pickbox');
     if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return true;
+  }
+
+  /* ============================================================
+     التنبيه (طلب خالد 28/12): الرقم القومي مش 14 رقم ، التليفون مش 11 ،
+     أو رقم التصريح بعيد عن اللي عليه الدور.
+     الخانة بتحمرّ أول ما يسيبها ، وقبل ما الورقة تطلع بيستنى دوسة تانية —
+     تنبيه مش منع (ممكن يكون جواز سفر) ، واللي وافق عليه مبيتسألش عليه تاني.
+     الخانة الفاضية عادي: بيتكتب فيها «لا يوجد».
+     ============================================================ */
+  var DIGITS = { id: 14, phone: 11 };
+  var okVals = {};                       // أرقام قال عليها تمام
+  function badDigits(k) {
+    var v = toEn(state.data.driver[k]).replace(/[\s-]+/g, ''), n = v.replace(/\D/g, '').length;
+    if (!v || v === NONE.replace(' ', '') || okVals[k + v] || (n === DIGITS[k] && n === v.length)) return null;
+    return { v: k + v, msg: !n ? 'مفيهوش أرقام' : n === DIGITS[k] ? 'فيه حروف وسط الأرقام'
+      : n + (n > 2 && n < 11 ? ' أرقام' : ' رقم') + ' بدل ' + DIGITS[k] };
+  }
+
+  /* رقم مكتوب بإيده: الزيادة بتزوّد السجل عند الكل ومبيرجعش ، والقديم أوي غالباً
+     رقم ناقص (8 بدل 87) وهيتحفظ فوق تصريح قديم. إعادة تصريح قريب برقمه عادي
+     (أبعد واحدة حصلت 13 رقم لورا). النت قاطع: مش عارفين الباقي وصلوا لفين ، فبنسمح بـ 20 زيادة. */
+  function farNo() {
+    var f = state.form, k = lastKnown(f);
+    if (f.kind === 'decl' || !state.manualNo || state.noOk || !k) return null;
+    var n = noVal(appNo.get()), due = noVal(k.no) + 1;
+    if (n === null || (n <= due + (k.sure ? 0 : 20) && n >= due - 20 && n * 2 >= due)) return null;
+    return { v: 'no' + n, msg: k.sure ? 'الدور على ' + bumpNo(k.no) : 'آخر رقم معروف ' + k.no };
+  }
+
+  function issues(drvOnly) {
+    var out = [], no = drvOnly ? null : farNo(), id = badDigits('id'), ph = badDigits('phone');
+    if (no) out.push({ k: 'appNo', v: no.v, msg: no.msg, say: 'رقم ' + appNo.get() + ' بعيد ، ' + no.msg });
+    if (id) out.push({ k: 'driver.id', v: id.v, msg: id.msg, say: 'الرقم القومي ' + id.msg });
+    if (ph) out.push({ k: 'driver.phone', v: ph.v, msg: ph.msg, say: 'التليفون ' + ph.msg });
+    return out;
+  }
+
+  // العلامة الحمرا تحت الخانة. left: الخانة اللي لسه سايبها (اللي بيكتب فيها دلوقتي متتعلّمش)
+  function showIssues(left) {
+    var list = issues();
+    ['appNo', 'driver.id', 'driver.phone'].forEach(function (k) {
+      var inp = el.form.querySelector('[data-k="' + k + '"]'), box = inp && inp.closest('.f');
+      if (!box) return;
+      var hit = list.filter(function (x) { return x.k === k; })[0], m = box.querySelector('.bad-msg');
+      if (hit && !m && inp === document.activeElement && inp !== left) return;
+      box.classList.toggle('bad', !!hit);
+      if (!hit) { if (m) m.remove(); return; }
+      if (!m) { m = document.createElement('div'); m.className = 'bad-msg'; box.appendChild(m); }
+      m.textContent = hit.msg;
+    });
+  }
+
+  var fixArm = { key: '', t: 0 };
+  function needFix(drvOnly) {
+    var list = issues(drvOnly), gap = Date.now() - fixArm.t;
+    if (!list.length) return false;
+    var key = list.map(function (x) { return x.v; }).join();
+    if (fixArm.key === key && gap < 8000) {
+      if (gap < 400) return true;                  // دوستين ورا بعض بالغلط
+      list.forEach(function (x) { if (x.k === 'appNo') state.noOk = true; else okVals[x.v] = 1; });
+      showIssues();
+      return false;
+    }
+    fixArm = { key: key, t: Date.now() };
+    toast(list.map(function (x) { return x.say; }).join(' ، ') + ' — دوس تاني لو تمام', 5000);
+    var box = el.form.querySelector('[data-k="' + list[0].k + '"]');
+    showIssues(box);
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return true;
+  }
+
+  // كتب رقم بإيده: نجيب آخر رقم دلوقتي من السجل ، عشان التنبيه يبقى على رقم صح
+  function numberTyped(inp) {
+    var f = state.form, seq = state.formSeq;
+    if (!SY || f.kind === 'decl' || !state.manualNo) { showIssues(inp); return; }
+    claimWait.then(function () { return syncCall('exitp_no_get', { p_form: f.id }); }).then(function (last) {
+      if (seq === state.formSeq) noteLast(f, last);
+    }).catch(function () {}).then(function () {
+      if (seq === state.formSeq) showIssues(inp);
+    });
   }
 
   /* السائق الثابت اللي كان محفوظ على الجهاز بالطريقة القديمة (واحد بس لكل تصريح)
@@ -826,15 +954,20 @@
         AR_DIGITS.lastIndex = 0;
         state.saved = false; state.carried = false;
         // كتب رقم التصريح بإيده (زي إنه يعيد تصريح اتعمل غلط بنفس رقمه) — الرقم ده بيتساب زي ما هو
-        if (inp.getAttribute('data-k') === 'appNo') state.manualNo = true;
+        if (inp.getAttribute('data-k') === 'appNo') { state.manualNo = true; state.noOk = false; }
         setPath(state.data, inp.getAttribute('data-k'), inp.value);
         if (inp.type === 'date') {
           inp.parentNode.querySelector('.dv').textContent = fmtDate(inp.value);
+          dayMarks();
         }
         if (inp.getAttribute('data-k').indexOf('driver.') === 0) drvRefresh();
+        if (el.form.querySelector('.bad-msg')) showIssues();      // العلامة بتروح أول ما الرقم يتظبط
       });
       inp.addEventListener('change', function () {
         if (inp.type === 'date') inp.parentNode.querySelector('.dv').textContent = fmtDate(inp.value);
+        var k = inp.getAttribute('data-k');
+        if (k === 'appNo') numberTyped(inp);
+        else if (k === 'driver.id' || k === 'driver.phone') showIssues(inp);
       });
       // Enter = الخانة اللي بعدها
       inp.addEventListener('keydown', function (e) {
@@ -842,6 +975,15 @@
         e.preventDefault();
         var next = inputs[idx + 1];
         if (next) next.focus(); else inp.blur();
+      });
+    });
+
+    // النهارده / بكرة / بعد بكرة: كأنه اختار اليوم من التقويم
+    Array.prototype.forEach.call(el.form.querySelectorAll('[data-day]'), function (b) {
+      b.addEventListener('click', function () {
+        var inp = b.closest('.f').querySelector('input');
+        inp.value = dayISO(+b.getAttribute('data-day'));
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
       });
     });
 
@@ -879,7 +1021,7 @@
       b.addEventListener('click', function () { delRow(+b.getAttribute('data-del')); });
     });
 
-    Array.prototype.forEach.call(el.form.querySelectorAll('.seg'), function (seg) {
+    Array.prototype.forEach.call(el.form.querySelectorAll('.seg[data-i]'), function (seg) {
       var i = +seg.getAttribute('data-i');
       Array.prototype.forEach.call(seg.querySelectorAll('button'), function (b) {
         b.addEventListener('click', function () {
@@ -893,7 +1035,17 @@
         });
       });
     });
+    showIssues();
   }
+
+  function dayMarks() {
+    Array.prototype.forEach.call(el.form.querySelectorAll('[data-day]'), function (b) {
+      b.classList.toggle('on', state.data.date === dayISO(+b.getAttribute('data-day')));
+    });
+  }
+  // البرنامج فضل مفتوح لتاني يوم: «النهارده» متفضلش منوّرة على تاريخ امبارح
+  document.addEventListener('visibilitychange', dayMarks);
+  window.addEventListener('focus', dayMarks);
 
   /* ============================================================
      الورقة
@@ -960,9 +1112,9 @@
     state.canvas = null;
     viewer.cv = null;
     el.wrap.innerHTML = '<div class="loading"><div class="spin"></div></div>';
-    var formId = state.form.id, id = sheetId();
+    var id = sheetId(), my = state.drawSeq = (state.drawSeq || 0) + 1;
     window.renderPermit(id, sheetData()).then(function (c) {
-      if (state.screen !== 'preview' || state.form.id !== formId) return;
+      if (state.screen !== 'preview' || my !== state.drawSeq) return;
       state.sheetId = id;
       state.canvas = c;            // النسخة الكاملة (400 dpi) — دي اللي بتتحفظ
       // نسخة للعرض بس: الورقة الكاملة أعرض من اللي كارت الشاشة في موبايلات كتير يقدر يعرضه
@@ -978,6 +1130,7 @@
       el.wrap.appendChild(pv);
       viewerReset(pv);
     }).catch(function () {
+      if (my !== state.drawSeq) return;
       el.wrap.innerHTML = '';
       toast('حصلت مشكلة في تجهيز الورقة');
     });
@@ -1140,24 +1293,21 @@
      ويتغيّر فيه حاجات بسيطة. (الموبايل مبيناديهاش) */
   function nextNo() {
     if (!state.form || state.form.kind === 'decl') return;
-    var inp = el.form.querySelector('[data-k="appNo"]');
     state.saved = false;
     state.carried = true;   // البيانات دي اتطبعت واتحفظت فعلاً — «تصريح جديد» ميسألش
     if (state.manualNo && SY) {
       /* كان بيعيد تصريح قديم برقمه — اللي بعده مش رقمه + 1 (ده متاخد) ،
          ده الرقم الجاي من السجل المشترك */
       state.manualNo = false;
-      state.data.appNo = '';
-      if (inp) inp.value = '';
+      appNo.set('');
       if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
       fillSharedNo(state.form, state.formSeq);
       return;
     }
     state.manualNo = false;
-    var n = bumpNo(state.data.appNo);
+    var n = bumpNo(appNo.get());
     if (!n) return;
-    state.data.appNo = n;
-    if (inp) inp.value = n;
+    appNo.set(n);
     if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
   }
 
@@ -1227,7 +1377,7 @@
   });
   $('btn-preview').addEventListener('click', function () {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-    if (needDriver()) return;
+    if (needDriver() || needFix()) return;
     checkNo();
     show('preview');
     renderPreview();
@@ -1238,8 +1388,7 @@
      ولو لسه متحفظش بيستنى لمسة تانية عشان اللي مكتوب ميروحش. */
   function updateNextBtn() {
     var decl = state.form.kind === 'decl';
-    var no = decl ? '' : (state.saved ? (state.manualNo ? '' : bumpNo(state.data.appNo))
-                                      : toEn(String(state.data.appNo || '').trim()));
+    var no = decl ? '' : (state.saved ? (state.manualNo ? '' : bumpNo(appNo.get())) : toEn(appNo.get()));
     el.nextLabel.textContent = (decl ? 'إقرار جديد' : 'تصريح جديد') + (no ? ' رقم ' + no : '');
   }
   var nextArmed = 0;
@@ -1280,8 +1429,11 @@
     exportAs: exportAs,
     refreshNoIfTaken: refreshNoIfTaken,
     needDriver: needDriver,
+    needFix: needFix,
+    issues: issues,
     updateNextBtn: updateNextBtn,
-    markSaved: markSaved,
+    appNo: appNo,
+    stepNo: stepNo,
     claimNo: claimNo,
     nextNo: nextNo,
     fileName: fileName,

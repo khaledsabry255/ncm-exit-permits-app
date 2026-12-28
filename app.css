@@ -443,6 +443,17 @@ main { max-width: 640px; margin: 0 auto; }
   pointer-events: none;
 }
 
+/* رقم ناقص أو زيادة (الرقم القومي / التليفون / رقم التصريح) */
+.f.bad input { border-color: var(--danger); background: #fdf4f3; }
+.f.bad input:focus { border-color: var(--danger); box-shadow: 0 0 0 4px rgba(194, 47, 47, .13); }
+.bad-msg {
+  margin: 7px 4px 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--danger);
+  animation: rise .28s cubic-bezier(.2, .8, .2, 1) both;
+}
+
 /* كل الصناديق فوق بعض (مفيش صندوقين جنب بعض) */
 .row { display: block; }
 
@@ -590,6 +601,9 @@ main { max-width: 640px; margin: 0 auto; }
 .seg button:active { transform: scale(.95); }
 .seg button.on { background: var(--seg); color: #fff; box-shadow: 0 4px 10px -4px var(--seg); }
 
+/* النهارده / بكرة / بعد بكرة تحت التاريخ */
+.days { margin-top: 8px; }
+
 .reveal { display: none; }
 .reveal.on { display: block; animation: rise .3s ease both; }
 
@@ -694,6 +708,10 @@ main { max-width: 640px; margin: 0 auto; }
   pointer-events: none;
   transition: opacity .2s ease, transform .2s ease;
   z-index: 50;
-  white-space: nowrap;
+  /* الرسالة الطويلة بتنزل سطر تاني بدل ما تطلع بره شاشة الموبايل */
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  text-align: center;
+  line-height: 1.55;
 }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
