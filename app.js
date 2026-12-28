@@ -33,13 +33,16 @@
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
   var NL = String.fromCharCode(10);   // سطر جديد جوّه خانة واحدة
 
-  /* أي رقم عربي (٠-٩ أو ۰-۹) يتحوّل إنجليزي 0-9 */
+  /* أي رقم عربي (٠-٩ أو ۰-۹) يتحوّل إنجليزي 0-9 ، والحروف المستخبية اللي بتيجي مع
+     اللزق بتتشال: علامات الاتجاه (رقم متنسخ من الواتساب كان بيتقال عليه «فيه حروف») ،
+     وحروف التحكم (سطر متنسخ من الورد — ملف الورد كان بيفشل بسببها) */
   var AR_DIGITS = /[٠-٩۰-۹]/g;
+  var HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\uFFFE\uFFFF]/g;
   function toEn(v) {
     return String(v == null ? '' : v).replace(AR_DIGITS, function (c) {
       var n = c.charCodeAt(0);
       return String(n >= 0x06F0 ? n - 0x06F0 : n - 0x0660);
-    });
+    }).replace(HIDDEN, function (c) { return c < ' ' ? ' ' : ''; });
   }
   function enDeep(o) {
     if (typeof o === 'string') return toEn(o);
@@ -65,6 +68,7 @@
     clearTimeout(el.toast._t);
     el.toast._t = setTimeout(function () { el.toast.classList.remove('on'); }, ms || 2200);
   }
+  function untoast(msg) { if (el.toast.textContent === msg) el.toast.classList.remove('on'); }
   // تاريخ النهارده (0) أو بعده بكام يوم
   function dayISO(add) {
     var d = new Date();
@@ -139,6 +143,14 @@
   function noVal(s) {
     var m = toEn(String(s == null ? '' : s).trim()).match(/^(.*?)(\d+)(\D*)$/);
     return m ? Number(m[2]) : null;
+  }
+
+  /* السجل بيمشي بالأرقام العادية بس. «86/1» أو «86 مكرر» أو تليفون اتكتب هنا بالغلط
+     بيطلعوا على الورقة زي ما هما ، بس مبيحرّكوش العدّاد — كان بيعلّق عليهم عند الكل
+     (السجل مبيرجعش لورا) */
+  function plainNo(s) {
+    s = toEn(s).trim();
+    return /^\d{1,5}$/.test(s) ? Number(s) : null;
   }
 
   function startNoOf(f) { return f.startNo == null ? '' : String(f.startNo); }
@@ -234,8 +246,8 @@
      (الكمبيوتر: الطباعة بتاخد 10 ثواني وممكن يكون فتح تصريح تاني في النص) */
   function claimNo(f, no) {
     if (!f || f.kind === 'decl') return;
-    no = toEn(String(no || '').trim());
-    if (!/\d/.test(no)) return;
+    no = toEn(no).trim();
+    if (plainNo(no) === null) return;
     if (state.form === f) {
       state.claimed = no;
       if (state.last && noVal(no) > noVal(state.last.no)) state.last.no = no;
@@ -250,9 +262,13 @@
       : syncCall('exitp_no_used', { p_form: f.id, p_no: no }).catch(function () {});
   }
 
-  // بيجيب الرقم من السجل المشترك ويحطه في الخانة (الفورم بيفضل شغال طول الوقت)
+  /* بيجيب الرقم من السجل المشترك ويحطه في الخانة (الفورم بيفضل شغال طول الوقت).
+     noWait: الرقم لسه جاي — الحفظ والطباعة بيستنوه (كان التصريح بيطلع من غير رقم
+     لو داس بسرعة والنت بطيء) */
+  var noWait = null, WAIT_NO = 'بيراجع رقم التصريح';
+  function numberWait() { return appNo.get() ? null : noWait; }     // كتبه بإيده؟ منستناش
   function fillSharedNo(f, seq) {
-    claimWait.then(pendFlush).then(function () {
+    var me = noWait = claimWait.then(pendFlush).then(function () {
       return syncCall('exitp_no_get', { p_form: f.id });
     }).then(function (last) {
       if (seq !== state.formSeq || state.form !== f) return;
@@ -268,7 +284,11 @@
       if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
     }).catch(function () {
       if (seq !== state.formSeq || state.form !== f) return;
-      toast('مفيش نت — اكتب رقم التصريح بإيدك');
+      if (!appNo.get()) toast('مفيش نت — اكتب رقم التصريح بإيدك');
+    }).then(function () {
+      if (noWait !== me) return;
+      noWait = null;
+      if (state.screen !== 'home') showIssues();
     });
   }
 
@@ -284,7 +304,7 @@
     var f = state.form;
     if (!SY || !f || f.kind === 'decl' || state.saved) return Promise.resolve();
     var no = toEn(appNo.get());
-    if (!/\d/.test(no) || no === state.claimed) return Promise.resolve();
+    if (plainNo(no) === null || no === state.claimed) return Promise.resolve();
     var seq = state.formSeq;
     return syncCall('exitp_no_get', { p_form: f.id }).then(function (last) {
       if (seq !== state.formSeq || state.form !== f || state.saved) return;
@@ -329,9 +349,9 @@
     state.manualNo = false; state.noOk = false;
     state.drvPicked = !!f.askDriver;   // الردش: أي سائق على الشاشة هو اللي اختاره
     document.body.style.setProperty('--c', f.color);
+    if (SY && f.kind !== 'decl') fillSharedNo(f, state.formSeq);
     renderForm();
     show('form');
-    if (SY && f.kind !== 'decl') fillSharedNo(f, state.formSeq);
     if (SY && f.fixed) pullDrivers();        // قائمة السواقين المشتركة
   }
 
@@ -711,17 +731,22 @@
   /* رقم مكتوب بإيده: الزيادة بتزوّد السجل عند الكل ومبيرجعش ، والقديم أوي غالباً
      رقم ناقص (8 بدل 87) وهيتحفظ فوق تصريح قديم. إعادة تصريح قريب برقمه عادي
      (أبعد واحدة حصلت 13 رقم لورا). النت قاطع: مش عارفين الباقي وصلوا لفين ، فبنسمح بـ 20 زيادة. */
-  function farNo() {
-    var f = state.form, k = lastKnown(f);
-    if (f.kind === 'decl' || !state.manualNo || state.noOk || !k) return null;
-    var n = noVal(appNo.get()), due = noVal(k.no) + 1;
-    if (n === null || (n <= due + (k.sure ? 0 : 20) && n >= due - 20 && n * 2 >= due)) return null;
-    return { v: 'no' + n, msg: k.sure ? 'الدور على ' + bumpNo(k.no) : 'آخر رقم معروف ' + k.no };
+  function badNo() {
+    var f = state.form, k = lastKnown(f), no = toEn(appNo.get());
+    if (f.kind === 'decl' || state.noOk) return null;
+    // النت قاطع ونسي يكتبه (لسه جاي من السجل؟ ده مش غلط ، الحفظ بيستناه)
+    if (!no) return numberWait() ? null : { v: 'no', msg: 'اكتب الرقم', say: 'التصريح من غير رقم' };
+    if (!state.manualNo) return null;
+    if (/\D/.test(no)) return { v: 'no' + no, msg: 'فيه حاجة غير الأرقام', say: 'رقم ' + no + ' فيه حاجة غير الأرقام' };
+    var n = Number(no), due = k && noVal(k.no) + 1;
+    if (!k || (n <= due + (k.sure ? 0 : 20) && n >= due - 20 && n * 2 >= due)) return null;
+    var msg = k.sure ? 'الدور على ' + bumpNo(k.no) : 'آخر رقم معروف ' + k.no;
+    return { v: 'no' + n, msg: msg, say: 'رقم ' + no + ' بعيد ، ' + msg };
   }
 
   function issues(drvOnly) {
-    var out = [], no = drvOnly ? null : farNo(), id = badDigits('id'), ph = badDigits('phone');
-    if (no) out.push({ k: 'appNo', v: no.v, msg: no.msg, say: 'رقم ' + appNo.get() + ' بعيد ، ' + no.msg });
+    var out = [], no = drvOnly ? null : badNo(), id = badDigits('id'), ph = badDigits('phone');
+    if (no) out.push({ k: 'appNo', v: no.v, msg: no.msg, say: no.say });
     if (id) out.push({ k: 'driver.id', v: id.v, msg: id.msg, say: 'الرقم القومي ' + id.msg });
     if (ph) out.push({ k: 'driver.phone', v: ph.v, msg: ph.msg, say: 'التليفون ' + ph.msg });
     return out;
@@ -945,13 +970,12 @@
 
     inputs.forEach(function (inp, idx) {
       inp.addEventListener('input', function () {
-        if (AR_DIGITS.test(inp.value)) {
-          AR_DIGITS.lastIndex = 0;
+        var en = toEn(inp.value);
+        if (en !== inp.value) {
           var pos = inp.selectionStart;
-          inp.value = toEn(inp.value);
+          inp.value = en;
           try { inp.setSelectionRange(pos, pos); } catch (e) {}
         }
-        AR_DIGITS.lastIndex = 0;
         state.saved = false; state.carried = false;
         // كتب رقم التصريح بإيده (زي إنه يعيد تصريح اتعمل غلط بنفس رقمه) — الرقم ده بيتساب زي ما هو
         if (inp.getAttribute('data-k') === 'appNo') { state.manualNo = true; state.noOk = false; }
@@ -1293,15 +1317,15 @@
      ويتغيّر فيه حاجات بسيطة. (الموبايل مبيناديهاش) */
   function nextNo() {
     if (!state.form || state.form.kind === 'decl') return;
-    state.saved = false;
+    state.saved = false; state.noOk = false;
     state.carried = true;   // البيانات دي اتطبعت واتحفظت فعلاً — «تصريح جديد» ميسألش
     if (state.manualNo && SY) {
       /* كان بيعيد تصريح قديم برقمه — اللي بعده مش رقمه + 1 (ده متاخد) ،
          ده الرقم الجاي من السجل المشترك */
       state.manualNo = false;
       appNo.set('');
-      if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
       fillSharedNo(state.form, state.formSeq);
+      if (state.screen === 'preview') { updateNextBtn(); renderPreview(); }
       return;
     }
     state.manualNo = false;
@@ -1318,10 +1342,12 @@
     btn.disabled = true;
     function done() { btn.disabled = false; state.busy = false; }
     var saved = markSaved, seq = state.formSeq;
-    if (noCheck) toast('بيراجع رقم التصريح');      // النت بطيء — ثواني ويحفظ
-    Promise.resolve(noCheck).then(function () { return waitSheet(8000); }).then(function () {
+    if (numberWait() || noCheck) toast(WAIT_NO, 20000);      // النت بطيء — ثواني ويحفظ
+    Promise.resolve(numberWait()).then(function () { return noCheck; }).then(function () { return waitSheet(8000); }).then(function () {
+      untoast(WAIT_NO);
       // رجع أو فتح تصريح تاني وهو مستني — مفيش حفظ
       if (!state.canvas || state.screen !== 'preview' || state.formSeq !== seq) { done(); return; }
+      if (needFix()) { done(); return; }           // الرقم مجاش (النت قاطع)
       setTimeout(write, 40);
     });
     function write() {
@@ -1428,6 +1454,8 @@
     sheetData: sheetData,
     exportAs: exportAs,
     refreshNoIfTaken: refreshNoIfTaken,
+    numberWait: numberWait,
+    WAIT_NO: WAIT_NO,
     needDriver: needDriver,
     needFix: needFix,
     issues: issues,
@@ -1437,7 +1465,8 @@
     claimNo: claimNo,
     nextNo: nextNo,
     fileName: fileName,
-    toast: toast
+    toast: toast,
+    untoast: untoast
   };
 
   moveOldFixed();
