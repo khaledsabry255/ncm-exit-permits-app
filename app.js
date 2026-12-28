@@ -170,18 +170,26 @@
     });
   }
 
-  /* أرقام اتعملت والنت كان قاطع — بتتبعت أول ما النت يرجع */
-  function pendList() { try { return JSON.parse(localStorage.getItem(LS_PEND) || '[]'); } catch (e) { return []; } }
-  function pendSave(a) { try { localStorage.setItem(LS_PEND, JSON.stringify(a.slice(-20))); } catch (e) {} }
-  function pendAdd(form, no) { var a = pendList(); a.push([form, no]); pendSave(a); }
+  /* أرقام اتعملت ولسه السيرفر ماردّش عليها. الرقم بيتكتب هنا **الأول** وبيتشال بعد
+     الرد بس — فلو النت قاطع أو البرنامج اتقفل في ساعتها الرقم ميضيعش ومحدش ياخده
+     تاني. (لو اتبعت مرتين عادي: السجل بيمشي لقدّام بس) */
+  function pendList() { var a = lsGet(LS_PEND, []); return Array.isArray(a) ? a : []; }
+  function pendSave(a) {
+    try { localStorage.setItem(LS_PEND, JSON.stringify(a.slice(-20))); return true; } catch (e) { return false; }
+  }
+  function pendAdd(form, no) { var a = pendList(); a.push([form, no]); return pendSave(a); }
   function pendFlush() {
-    var a = pendList();
-    if (!SY || !a.length) return Promise.resolve();
-    pendSave([]);
-    return a.reduce(function (p, it) {
-      return p.then(function () { return syncCall('exitp_no_used', { p_form: it[0], p_no: it[1] }); })
-        .catch(function () { pendAdd(it[0], it[1]); });
-    }, Promise.resolve());
+    if (!SY) return Promise.resolve();
+    // أول واحد يفشل بيوقّف الباقي (النت قاطع) — كلهم بيفضلوا محفوظين للمرة الجاية
+    return pendList().reduce(function (p, it) {
+      return p.then(function () {
+        return syncCall('exitp_no_used', { p_form: it[0], p_no: it[1] });
+      }).catch(function (e) {
+        if (e.message !== 'http 400') throw e;     // رقم مرفوض: هيترفض كل مرة ، متوقّفش اللي وراه
+      }).then(function () {
+        pendSave(pendList().filter(function (x) { return x[0] !== it[0] || x[1] !== it[1]; }));
+      });
+    }, Promise.resolve()).catch(function () {});
   }
 
   var claimWait = Promise.resolve();   // آخر رقم اتبعت لسه في السكة
@@ -202,8 +210,8 @@
       if (pv === null || nv === null || nv >= pv) localStorage.setItem(LS_LASTNO + f.id, no);
     } catch (e) {}
     if (!SY) return;
-    claimWait = syncCall('exitp_no_used', { p_form: f.id, p_no: no })
-      .catch(function () { pendAdd(f.id, no); });
+    claimWait = pendAdd(f.id, no) ? pendFlush()
+      : syncCall('exitp_no_used', { p_form: f.id, p_no: no }).catch(function () {});
   }
 
   // بيجيب الرقم من السجل المشترك ويحطه في الخانة (الفورم بيفضل شغال طول الوقت)
@@ -212,6 +220,10 @@
       return syncCall('exitp_no_get', { p_form: f.id });
     }).then(function (last) {
       if (seq !== state.formSeq || state.form !== f) return;
+      // رقم اتعمل هنا ولسه موصلش السيرفر: الجاي بعده هو
+      pendList().forEach(function (p) {
+        if (p[0] === f.id && noVal(p[1]) !== null && !(noVal(last) >= noVal(p[1]))) last = p[1];
+      });
       var no = (last === null || last === undefined || last === '') ? startNoOf(f) : bumpNo(String(last));
       if (String(state.data.appNo || '').trim()) return;   // كتب رقم بإيده قبل ما الرد يوصل
       state.data.appNo = no;
@@ -223,6 +235,13 @@
       if (seq !== state.formSeq || state.form !== f) return;
       toast('مفيش نت — اكتب رقم التصريح بإيدك');
     });
+  }
+
+  /* الموبايل: الفحص اللي تحت بيشتغل والورقة بتتفتح في نفس الوقت — والحفظ بيستناه
+     (exportAs) ، عشان لو النت بطيء موبايلين ميحفظوش بنفس الرقم */
+  var noCheck = null;
+  function checkNo() {
+    var c = noCheck = refreshNoIfTaken().then(function () { if (noCheck === c) noCheck = null; });
   }
 
   // قبل ما الورقة تتعرض: لو حد تاني اخد الرقم ده ، الرقم بيتصحّح
@@ -964,6 +983,17 @@
     });
   }
 
+  // بيستنى الورقة تترسم (renderPreview) — أقصى حاجة ms
+  function waitSheet(ms) {
+    return new Promise(function (res) {
+      var t0 = Date.now();
+      (function tick() {
+        if (state.canvas || Date.now() - t0 > ms) return res();
+        setTimeout(tick, 60);
+      })();
+    });
+  }
+
   /* ============================================================
      عارض الصورة: التكبير جوّه المعاينة بس (التطبيق نفسه ميتكبّرش)
      صباعين = تكبير وتصغير ، صباع واحد = تحريك ، لمستين = تكبير / رجوع
@@ -1137,8 +1167,14 @@
     var btn = $(kind === 'pdf' ? 'btn-pdf' : 'btn-png');
     btn.disabled = true;
     function done() { btn.disabled = false; state.busy = false; }
-    var saved = markSaved;
-    setTimeout(function () {
+    var saved = markSaved, seq = state.formSeq;
+    if (noCheck) toast('بيراجع رقم التصريح');      // النت بطيء — ثواني ويحفظ
+    Promise.resolve(noCheck).then(function () { return waitSheet(8000); }).then(function () {
+      // رجع أو فتح تصريح تاني وهو مستني — مفيش حفظ
+      if (!state.canvas || state.screen !== 'preview' || state.formSeq !== seq) { done(); return; }
+      setTimeout(write, 40);
+    });
+    function write() {
       try {
         var c = state.canvas, T = window.TEMPLATES[state.sheetId || state.form.id];
         var pt = T.pt || [841.89, 595.28];
@@ -1162,7 +1198,7 @@
         toast('مش قادر يحفظ');
       }
       done();
-    }, 40);
+    }
   }
 
   /* ============================================================
@@ -1192,7 +1228,7 @@
   $('btn-preview').addEventListener('click', function () {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if (needDriver()) return;
-    refreshNoIfTaken();
+    checkNo();
     show('preview');
     renderPreview();
   });
@@ -1238,6 +1274,8 @@
     renderHome: renderHome,
     renderForm: renderForm,
     renderPreview: renderPreview,
+    waitSheet: waitSheet,
+    sheetId: sheetId,
     sheetData: sheetData,
     exportAs: exportAs,
     refreshNoIfTaken: refreshNoIfTaken,
@@ -1254,4 +1292,7 @@
   renderHome();
   show('home');
   pullDrivers();
+  // أرقام لسه متسجلتش من آخر مرة: أول ما البرنامج يفتح ، وأول ما النت يرجع
+  claimWait = pendFlush();
+  window.addEventListener('online', function () { claimWait = claimWait.then(pendFlush); });
 })();
