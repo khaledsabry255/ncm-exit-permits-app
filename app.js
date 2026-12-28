@@ -268,24 +268,24 @@
       unloadPlace: f.unloadPlace,
       purpose: f.purpose,
       items: clone(f.items),
-      driver: clone(fixedDriver(f)),
+      driver: defaultDriver(f),
       sigTitles: clone(f.sigTitles || [])
     };
     state.rows = 1; // التصريح العام والإقرارات بيبدأوا بصنف واحد
     state.saved = false; state.carried = false;
     state.manualNo = false;
+    state.drvPicked = false;
     document.body.style.setProperty('--c', f.color);
     renderForm();
     show('form');
     if (SY && f.kind !== 'decl') fillSharedNo(f, state.formSeq);
-    if (SY && f.fixed) pullFixed();          // السائق الثابت المشترك
+    if (SY && f.fixed) pullDrivers();        // قائمة السواقين المشتركة
   }
 
   function field(label, key, value, opts) {
     opts = opts || {};
     var attrs = ' data-k="' + key + '" enterkeyhint="next"';
     if (opts.mode) attrs += ' inputmode="' + opts.mode + '"';
-    if (opts.list) attrs += ' list="' + opts.list + '"';
     if (opts.ltr) attrs += ' class="ltr"';
     var input;
     if (opts.type === 'date') {
@@ -301,6 +301,8 @@
         ' autocomplete="off"' + attrs + '>';
       // وحدة ثابتة جنب الرقم (زي KG) — بتتكتب لوحدها على الورقة
       if (opts.suffix) input = '<div class="sfx">' + input + '<span>' + opts.suffix + '</span></div>';
+      // سهم جوّه الصندوق بيفتح قائمة (السواقين)
+      if (opts.pick) input = '<div class="pickbox">' + input + opts.pick + '</div>';
     }
     return '<div class="f' + (opts.big ? ' big' : '') + (opts.narrow ? ' narrow' : '') + '"><label>' +
       label + '</label>' + input + '</div>';
@@ -312,10 +314,10 @@
   }
 
   function driverCard(d, delay) {
-    var dr = d.driver;
+    var dr = d.driver, fixed = state.form.fixed;
     return card('السائق والعربية',
-      // التصريح العام: السائق بيتكتب بإيد اللي شغال عليه ، من غير أسماء السواقين الثابتين
-      field('اسم السائق رباعي', 'driver.name', dr.name, state.form.fixed ? { list: 'drivers' } : {}) +
+      // التصريح العام: السائق بيتكتب بإيد اللي شغال عليه ، من غير قائمة
+      field('اسم السائق رباعي', 'driver.name', dr.name, fixed ? { pick: pickHtml() } : {}) +
       field('الرقم القومي', 'driver.id', dr.id, { mode: 'numeric', ltr: true }) +
       '<div class="row">' +
         field('نوع المركبة', 'driver.brand', dr.brand) +
@@ -326,146 +328,304 @@
         field('رقم المقطورة', 'driver.trailer', dr.trailer) +
       '</div>' +
       field('تليفون السائق', 'driver.phone', dr.phone, { mode: 'tel', ltr: true }) +
-      (state.form.fixed ?
-        '<button type="button" class="addrow savefixed" id="btn-save-fixed"' +
-        (sameDriver(dr, fixedDriver(state.form)) ? ' hidden' : '') + '>' +
-        '<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>حفظ كسائق ثابت</button>' : ''),
+      (fixed ?
+        '<button type="button" class="addrow savedrv" id="btn-drv-save" hidden>' +
+        '<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg><span></span></button>' +
+        '<button type="button" class="drvdel" id="btn-drv-del" hidden></button>' : ''),
       delay);
   }
 
   /* ============================================================
-     السواقين الثابتين: الأصلي جوّه الـ APK (drivers.js)
+     قائمة السواقين (الردش / الكسح / المخلفات بس — طلب خالد 28/12)
 
-     لو sync.js موجود (جوّه الـ APK): السائق الثابت **مشترك بين كل الموبايلات** —
-     اللي يغيّره من زرار «حفظ كسائق ثابت» بيتغيّر عند الكل.
-     بيتقرا من السيرفر أول ما التطبيق يفتح وأول ما التصريح يتفتح ، وبيتحفظ
-     على الموبايل كـ { d: البيانات ، t: وقت آخر تغيير } — الأحدث هو اللي يكسب.
-     مفيش نت = اللي محفوظ على الموبايل شغال ، والتغيير بيتبعت أول ما النت يرجع.
-     من غير sync.js: كل موبايل لوحده (زي الأول).
+     كل تصريح من التلاتة ليه قائمة سواقين: السهم اللي على صندوق الاسم بيفتحها ،
+     والاختيار بيملا كل بيانات السائق والعربية. والتصريح بيفتح على آخر سواق
+     اتختار فيه على نفس الجهاز.
+
+     الأصلي جوّه الـ APK (drivers.js) ، واللي بيتضاف أو يتعدّل أو يتشال
+     **مشترك بين كل الموبايلات والكمبيوتر** (لو sync.js موجود):
+       LS_DRV   آخر نسخة من السيرفر: { radsh: [{ d: البيانات ، x: اتشال ، t: وقته }] }
+       LS_DPEND تغييرات لسه ما اتبعتتش (النت كان قاطع) — بتتبعت أول ما يرجع
+       LS_DLAST آخر سواق اتختار في كل تصريح ، على الجهاز ده بس
+     السائق بيتعرف باسمه: نفس الاسم = نفس السائق (تعديل) ، اسم جديد = سائق جديد.
+     من غير sync.js: كل جهاز بقائمته لوحده.
      ============================================================ */
-  var LS_FIXED = 'exitpermit.fixed.';
-  var LS_DPEND = 'exitpermit.drvPending';
+  var LS_DRV = 'exitpermit.drivers';
+  var LS_DPEND = 'exitpermit.driversPend';
+  var LS_DLAST = 'exitpermit.driverLast.';
   var DRIVER_KEYS = ['name', 'id', 'brand', 'color', 'tractor', 'trailer', 'phone'];
 
   function formById(id) {
     return window.FORMS.filter(function (x) { return x.id === id; })[0] || null;
   }
+  function lsGet(k, def) {
+    try { return JSON.parse(localStorage.getItem(k) || 'null') || def; } catch (e) { return def; }
+  }
+  function lsSet(k, v) {
+    try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; }
+  }
 
-  // اللي محفوظ على الموبايل: { d: البيانات ، t: وقته } — أو null لو مفيش
-  function fixedRec(f) {
-    try {
-      var o = JSON.parse(localStorage.getItem(LS_FIXED + f.id) || 'null');
-      if (o && o.d && typeof o.d === 'object') return { d: o.d, t: Number(o.t) || 0 };
-      if (o && o.name !== undefined) return { d: o, t: 0 };   // محفوظ بالشكل القديم
-    } catch (e) {}
-    return null;
-  }
-  function fixedDriver(f) {
-    var r = fixedRec(f);
-    return r ? r.d : f.driver;
-  }
-  function writeFixed(id, d, t) {
-    try {
-      localStorage.setItem(LS_FIXED + id, JSON.stringify({ d: d, t: t }));
-      return true;
-    } catch (e) { return false; }
-  }
-  function sameDriver(a, b) {
-    return DRIVER_KEYS.every(function (k) { return String(a[k] || '').trim() === String(b[k] || '').trim(); });
-  }
+  function norm(v) { return toEn(v).replace(/\s+/g, ' ').trim(); }
   function cleanDriver(o) {
     var d = {};
-    DRIVER_KEYS.forEach(function (k) { d[k] = String(o && o[k] != null ? o[k] : '').slice(0, 120); });
+    DRIVER_KEYS.forEach(function (k) { d[k] = norm(o && o[k]).slice(0, 120); });
     return d;
   }
-
-  function saveFixed() {
-    var d = {};
-    DRIVER_KEYS.forEach(function (k) { d[k] = toEn(String(state.data.driver[k] || '').trim()); });
-    if (!writeFixed(state.form.id, d, Date.now())) { toast('مش قادر يحفظ'); return; }
-    var b = $('btn-save-fixed');
-    if (b) b.hidden = true;
-    if (!SY) { toast('اتحفظ كسائق ثابت'); return; }
-    toast('اتحفظ كسائق ثابت');
-    pushFixed(state.form.id, d);
+  function sameDriver(a, b) {
+    return DRIVER_KEYS.every(function (k) { return norm(a[k]) === norm(b[k]); });
+  }
+  function findDrv(list, name) {
+    var k = norm(name);
+    return (k && list.filter(function (d) { return norm(d.name) === k; })[0]) || null;
   }
 
-  /* ---------- السائق الثابت المشترك ---------- */
-  function pushFixed(id, d) {
-    return syncCall('exitp_drv_set', { p_form: id, p_data: d }).then(function (t) {
-      if (!t) return;                       // السيرفر رفض — يفضل محفوظ على الموبايل بس
-      writeFixed(id, d, Number(t));         // وقت السيرفر هو المرجع
-      dpendDel(id);
-    }).catch(function () {
-      dpendAdd(id, d);
-      toast('مفيش نت — بيوصل للباقي أول ما النت يرجع');
+  // سواقين التصريح: الأصلي ، وفوقه اللي من السيرفر ، وفوقه اللي لسه ما اتبعتش
+  function driversOf(f) {
+    var out = [];
+    function put(d, gone) {
+      var old = findDrv(out, d && d.name), i = out.indexOf(old);
+      if (gone) { if (old) out.splice(i, 1); return; }
+      if (old) out[i] = d; else if (d && norm(d.name)) out.push(d);
+    }
+    put(f.driver);
+    (lsGet(LS_DRV, {})[f.id] || []).forEach(function (r) { put(r.d, r.x); });
+    lsGet(LS_DPEND, []).forEach(function (p) { if (p.f === f.id) put(p.d, p.x); });
+    return out;
+  }
+
+  // السائق اللي التصريح بيفتح عليه: آخر واحد اتختار هنا ، وإلا الأول في القائمة
+  function defaultDriver(f) {
+    if (!f.fixed) return clone(f.driver);
+    var list = driversOf(f);
+    return cleanDriver(findDrv(list, lsGet(LS_DLAST + f.id, '')) || list[0]);
+  }
+
+  /* ---------- الحفظ على الجهاز والسيرفر ---------- */
+  // نسخة السيرفر اللي على الجهاز: السائق ده بقى كده
+  function drvStore(id, d, gone, t) {
+    var all = lsGet(LS_DRV, {}), rec = { d: gone ? { name: d.name } : d, x: !!gone, t: t };
+    var list = all[id] || (all[id] = []), at = -1;
+    list.forEach(function (r, i) { if (norm(r.d && r.d.name) === norm(d.name)) at = i; });
+    if (at < 0) list.push(rec);
+    else if (list[at].x && !gone) { list.splice(at, 1); list.push(rec); }   // رجع بعد ما كان اتشال
+    else list[at] = rec;
+    return lsSet(LS_DRV, all);
+  }
+
+  // تغيير جديد: بيظهر هنا على طول ، وبيتبعت لوحده
+  function drvChange(id, d, gone) {
+    if (!SY) return drvStore(id, d, gone, Date.now());
+    var a = lsGet(LS_DPEND, []).filter(function (p) {
+      return !(p.f === id && norm(p.d.name) === norm(d.name));      // الأحدث لنفس السائق بس
+    });
+    a.push({ n: Date.now() + '-' + Math.random(), f: id, d: gone ? { name: d.name } : d, x: !!gone });
+    return lsSet(LS_DPEND, a);
+  }
+
+  var drvSeq = 0;                      // قراية قديمة وصلت بعد تغيير جديد = بتترمي
+  var drvQueue = Promise.resolve();    // التغييرات بتتبعت واحد ورا واحد بالترتيب
+  function drvFlush() {
+    function step() {
+      var p = lsGet(LS_DPEND, [])[0];
+      if (!SY || !p) return true;
+      return syncCall('exitp_drvl_set', { p_form: p.f, p_data: p.d, p_del: p.x }).catch(function (e) {
+        if (e.message === 'http 400') return null;   // البيانات نفسها مرفوضة — متوقّفش اللي وراها
+        throw e;
+      }).then(function (t) {
+        drvSeq++;
+        if (t) drvStore(p.f, p.d, p.x, Number(t));
+        lsSet(LS_DPEND, lsGet(LS_DPEND, []).filter(function (q) { return q.n !== p.n; }));
+        if (!t) toast('مش قادر يحفظ السائق');     // السيرفر رفضه
+        return step();
+      });
+    }
+    drvQueue = drvQueue.then(step).catch(function () { return false; });
+    return drvQueue;
+  }
+  function drvSend() {
+    if (SY) drvFlush().then(function (ok) {
+      drvRefresh();
+      if (!ok) toast('مفيش نت — بيوصل للباقي أول ما النت يرجع');
     });
   }
 
-  /* تغييرات والنت كان قاطع — بتتبعت أول ما النت يرجع */
-  function dpendMap() { try { return JSON.parse(localStorage.getItem(LS_DPEND) || '{}') || {}; } catch (e) { return {}; } }
-  function dpendSave(m) { try { localStorage.setItem(LS_DPEND, JSON.stringify(m)); } catch (e) {} }
-  function dpendAdd(id, d) { var m = dpendMap(); m[id] = d; dpendSave(m); }
-  function dpendDel(id) { var m = dpendMap(); if (m[id]) { delete m[id]; dpendSave(m); } }
-  function dpendFlush() {
-    var m = dpendMap(), ids = Object.keys(m);
-    if (!SY || !ids.length) return Promise.resolve();
-    return ids.reduce(function (p, id) {
-      return p.then(function () {
-        return syncCall('exitp_drv_set', { p_form: id, p_data: m[id] }).then(function (t) {
-          if (t) writeFixed(id, m[id], Number(t));
-          dpendDel(id);
-        }).catch(function () {});
-      });
-    }, Promise.resolve());
-  }
-
-  var drvSeq = 0;
-  function pullFixed() {
+  function pullDrivers() {
     if (!SY) return Promise.resolve();
-    var seq = ++drvSeq;
-    return dpendFlush().then(function () {
-      return syncCall('exitp_drv_all', {});
-    }).then(function (m) {
-      if (seq !== drvSeq || !m || typeof m !== 'object') return;
-      Object.keys(m).forEach(function (id) {
-        var f = formById(id), srv = m[id];
-        if (!f || !srv || !srv.d || typeof srv.d !== 'object') return;
-        var t = Number(srv.t) || 0, cur = fixedRec(f);
-        if (cur && cur.t >= t) return;                 // اللي عندي أحدث أو نفسه
-        var d = cleanDriver(srv.d), old = fixedDriver(f);
-        writeFixed(f.id, d, t);
-        if (!sameDriver(d, old)) applyNewFixed(f, old, d);
+    return drvFlush().then(function () {
+      var seq = ++drvSeq;
+      return syncCall('exitp_drvl_all', {}).then(function (m) {
+        if (seq !== drvSeq || !m || typeof m !== 'object') return;
+        var f = state.form && state.form.fixed ? state.form : null;
+        var before = f ? driversOf(f) : [], all = {};
+        window.FORMS.forEach(function (g) {
+          if (!g.fixed || !Array.isArray(m[g.id])) return;
+          all[g.id] = m[g.id].filter(function (r) { return r && r.d && norm(r.d.name); })
+            .map(function (r) { return { d: cleanDriver(r.d), x: !!r.x, t: Number(r.t) || 0 }; });
+        });
+        if (lsSet(LS_DRV, all) && f) driversArrived(f, before);
       });
     }).catch(function () {});
   }
 
   // لو هو واقف على نفس التصريح والبيانات لسه ما اتلمستش ، بتتحدّث قدامه
-  function applyNewFixed(f, old, d) {
-    if (state.form !== f || !state.data || !state.data.driver) return;
-    if (!sameDriver(state.data.driver, old)) return;   // كتب حاجة بإيده — متلمسهاش
-    state.data.driver = clone(d);
-    if (state.screen === 'form') {
-      DRIVER_KEYS.forEach(function (k) {
-        var box = el.form.querySelector('[data-k="driver.' + k + '"]');
-        // حتى الخانة اللي عليها المؤشر — اتأكدنا فوق إنه مكتبش فيها حاجة
-        if (box) box.value = d[k];
-      });
-      refreshSaveFixed();
-    } else if (state.screen === 'preview') {
-      renderPreview();
+  function driversArrived(f, before) {
+    if (state.screen === 'home') return;
+    var cur = state.data.driver, was = findDrv(before, cur.name);
+    if (was && sameDriver(was, cur) && !state.saved && !state.busy) {   // كتب حاجة بإيده — متلمسهاش
+      var now = findDrv(driversOf(f), cur.name) || (state.drvPicked ? null : defaultDriver(f));
+      if (now && !sameDriver(now, cur)) {
+        setDriver(now);
+        if (state.screen === 'preview') renderPreview();
+        toast('بيانات السائق اتغيّرت من جهاز تاني');
+        return;
+      }
     }
-    toast('بيانات السائق اتغيّرت من موبايل تاني');
+    drvRefresh();
   }
 
-  function knownDrivers() {
-    var seen = {}, list = [];
-    window.FORMS.forEach(function (f) {
-      [fixedDriver(f), f.driver].forEach(function (dr) {
-        if (dr.name && !seen[dr.name]) { seen[dr.name] = 1; list.push(dr); }
-      });
+  /* ---------- القائمة اللي على صندوق الاسم ---------- */
+  function pickOptions() {
+    var f = state.form, mine = driversOf(f);
+    function group(g, list) {
+      return list.length ? '<optgroup label="سواقين ' + esc(g.short) + '">' + list.map(function (d) {
+        return '<option value="' + g.id + '|' + esc(norm(d.name)) + '">' + esc(d.name) + '</option>';
+      }).join('') + '</optgroup>' : '';
+    }
+    var h = '<option value="" hidden></option>' + group(f, mine);
+    // سواقين التصريحين التانيين تحتهم — اللي مش موجود هنا بس
+    window.FORMS.forEach(function (g) {
+      if (g.fixed && g !== f) {
+        h += group(g, driversOf(g).filter(function (d) { return !findDrv(mine, d.name); }));
+      }
     });
-    return list;
+    return h + '<option value="new">+ سائق جديد</option>';
+  }
+  function pickHtml() {
+    return '<select id="drv-pick" aria-label="اختار السائق"></select>' +
+      '<span class="arr"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>';
+  }
+
+  function setDriver(d) {
+    state.data.driver = cleanDriver(d);
+    DRIVER_KEYS.forEach(function (k) {
+      var box = el.form.querySelector('[data-k="driver.' + k + '"]');
+      if (box) box.value = state.data.driver[k];
+    });
+    drvRefresh();
+  }
+
+  /* مسح اسم السائق = مسح كل بياناته (طلب خالد 28/12) — عشان بيانات سائق
+     متفضلش تحت اسم سائق تاني. بيشمل لو حدّد الاسم كله وكتب فوقه. */
+  function restOfDriver(fill) {
+    DRIVER_KEYS.slice(1).forEach(function (k) {
+      state.data.driver[k] = norm(fill && fill[k]);
+      var box = el.form.querySelector('[data-k="driver.' + k + '"]');
+      if (box) box.value = state.data.driver[k];
+    });
+    drvRefresh();
+  }
+  function anyDriver(name) {
+    var hit = findDrv(driversOf(state.form), name);
+    window.FORMS.forEach(function (g) { if (!hit && g.fixed) hit = findDrv(driversOf(g), name); });
+    return hit;
+  }
+  function bindDriverName(box) {
+    var whole = false;
+    box.addEventListener('beforeinput', function (e) {
+      whole = !!norm(box.value) && box.selectionStart === 0 && box.selectionEnd === box.value.length &&
+        // كيبورد الموبايل بيحدّد الكلمة اللي بتتكتب لوحده — ده مش مسح ، إلا لو كان اسم سائق كامل
+        (e.inputType !== 'insertCompositionText' || !!anyDriver(box.value));
+    });
+    box.addEventListener('input', function () {
+      if (whole || !norm(box.value)) restOfDriver(null);
+      whole = false;
+    });
+    // كتب اسم سائق موجود بإيده والباقي فاضي: بياناته بتتملا
+    box.addEventListener('change', function () {
+      var d = state.data.driver, hit = anyDriver(box.value);
+      if (hit && DRIVER_KEYS.slice(1).every(function (k) { return !norm(d[k]); })) restOfDriver(hit);
+    });
+  }
+
+  // القائمة والزرارين على حسب اللي مكتوب دلوقتي في صناديق السائق
+  var NO_ARM = { name: '', t: 0 }, delArm = NO_ARM;   // «متأكد؟» على سائق بعينه
+  function drvRefresh() {
+    var pick = $('drv-pick'), save = $('btn-drv-save'), del = $('btn-drv-del');
+    if (!pick || !state.form.fixed) return;
+    var f = state.form, d = state.data.driver, list = driversOf(f);
+    var hit = findDrv(list, d.name), same = !!hit && sameDriver(hit, d);
+    // القائمة ممكن تكون مفتوحة دلوقتي — متتغيّرش تحت إيده ، بتتحدّث أول ما يسيبها
+    if (document.activeElement !== pick) {
+      var h = pickOptions();
+      if (pick._h !== h) { pick.innerHTML = h; pick._h = h; }
+    }
+    // مفيش علامة على سائق اتعدّل بإيده ، عشان لو اختاره تاني بياناته ترجع
+    pick.value = same ? f.id + '|' + norm(d.name) : '';
+    save.hidden = same || !norm(d.name);
+    save.querySelector('span').textContent = hit ? 'حفظ تعديل السائق' : 'إضافة السائق للقائمة';
+    del.hidden = !same || list.length < 2;
+    if (del.hidden || delArm.name !== norm(d.name)) delArm = NO_ARM;
+    del.classList.toggle('sure', !!delArm.t);
+    del.textContent = delArm.t ? 'متأكد؟ دوس تاني عشان يتشال من عند الكل' : 'شيل السائق ده من القائمة';
+  }
+
+  function pickDriver() {
+    var v = $('drv-pick').value, i = v.indexOf('|');
+    var g = i > 0 ? formById(v.slice(0, i)) : null;
+    var d = g && findDrv(driversOf(g), v.slice(i + 1));
+    if (!d && v !== 'new') return;
+    state.saved = false; state.carried = false;
+    state.drvPicked = true;
+    if (d && g === state.form) lsSet(LS_DLAST + g.id, norm(d.name));
+    setDriver(d);
+    if (!d) el.form.querySelector('[data-k="driver.name"]').focus();   // سائق جديد: صناديق فاضية
+  }
+
+  function saveDriver() {
+    var f = state.form, d = cleanDriver(state.data.driver);
+    var old = findDrv(driversOf(f), d.name);
+    if (!d.name) return;
+    if (!drvChange(f.id, d, false)) { toast('مش قادر يحفظ'); return; }
+    lsSet(LS_DLAST + f.id, d.name);
+    $('drv-pick').blur();
+    drvRefresh();
+    toast(old ? 'اتحفظ التعديل' : 'السائق اتضاف للقائمة');
+    drvSend();
+  }
+
+  // بيتشال من عند الكل ، فبيستنى لمسة تانية مقصودة
+  function removeDriver() {
+    var f = state.form, d = cleanDriver(state.data.driver), gap = Date.now() - delArm.t;
+    if (gap < 400) return;                 // لمستين ورا بعض بالغلط
+    if (gap > 5000) {
+      var arm = delArm = { name: d.name, t: Date.now() };
+      drvRefresh();
+      setTimeout(function () { if (delArm === arm) { delArm = NO_ARM; drvRefresh(); } }, 5000);
+      return;
+    }
+    delArm = NO_ARM;
+    if (!drvChange(f.id, d, true)) { toast('مش قادر يشيله'); return; }
+    state.saved = false; state.carried = false;
+    $('drv-pick').blur();
+    setDriver(defaultDriver(f));
+    toast('السائق اتشال من القائمة');
+    drvSend();
+  }
+
+  /* السائق الثابت اللي كان محفوظ على الجهاز بالطريقة القديمة (واحد بس لكل تصريح)
+     بيدخل القائمة ، والتصريح يفضل يفتح عليه */
+  function moveOldFixed() {
+    window.FORMS.forEach(function (f) {
+      var k = 'exitpermit.fixed.' + f.id, o = lsGet(k, null);
+      if (!f.fixed || !o) return;
+      var d = cleanDriver(o.d || o);
+      if (d.name && !sameDriver(d, f.driver)) {
+        if (!drvChange(f.id, d, false)) return;
+        lsSet(LS_DLAST + f.id, d.name);
+      }
+      try { localStorage.removeItem(k); } catch (e) {}
+    });
+    try { localStorage.removeItem('exitpermit.drvPending'); } catch (e) {}
   }
 
   /* quiet: من غير ما الصناديق تتحرك تاني (بعد إضافة/حذف صنف) ، newRow: الصف اللي لسه ضايفه */
@@ -581,11 +741,6 @@
       h += sigCard(d, 210);
     }
 
-    // قائمة السواقين الثابتين للتلاتة الثابتين بس
-    if (f.fixed) h += '<datalist id="drivers">' + knownDrivers().map(function (dr) {
-      return '<option value="' + esc(dr.name) + '">';
-    }).join('') + '</datalist>';
-
     el.form.classList.toggle('quiet', !!quiet);
     el.form.innerHTML = h;
     bindForm();
@@ -619,11 +774,6 @@
     window.scrollTo(0, y);
   }
 
-  function refreshSaveFixed() {
-    var b = $('btn-save-fixed');
-    if (b) b.hidden = sameDriver(state.data.driver, fixedDriver(state.form));
-  }
-
   function setPath(obj, path, val) {
     var p = path.split('.'), o = obj;
     for (var i = 0; i < p.length - 1; i++) o = o[p[i]];
@@ -649,7 +799,7 @@
         if (inp.type === 'date') {
           inp.parentNode.querySelector('.dv').textContent = fmtDate(inp.value);
         }
-        if (inp.getAttribute('data-k').indexOf('driver.') === 0) refreshSaveFixed();
+        if (inp.getAttribute('data-k').indexOf('driver.') === 0) drvRefresh();
       });
       inp.addEventListener('change', function () {
         if (inp.type === 'date') inp.parentNode.querySelector('.dv').textContent = fmtDate(inp.value);
@@ -679,25 +829,17 @@
       });
     });
 
-    // اختيار سائق معروف من القائمة بيملا باقي بياناته
-    var nameInp = el.form.querySelector('[data-k="driver.name"][list]');
-    if (nameInp) nameInp.addEventListener('change', function () {
-      var hit = knownDrivers().filter(function (x) { return x.name === nameInp.value.trim(); })[0];
-      if (!hit) return;
-      // في الإقرار «رقم السيارة» = رقم المركبة بتاع السائق
-      var map = state.form.kind === 'decl' ? { id: 'id', car: 'tractor' } :
-        { id: 'id', brand: 'brand', color: 'color', tractor: 'tractor', phone: 'phone' };
-      Object.keys(map).forEach(function (k) {
-        state.data.driver[k] = hit[map[k]];
-        var box = el.form.querySelector('[data-k="driver.' + k + '"]');
-        if (box) box.value = hit[map[k]];
-      });
-      refreshSaveFixed();
-    });
-
-    // زرار «حفظ كسائق ثابت» بيظهر بس لما بيانات السائق تختلف عن الثابت
-    var sf = $('btn-save-fixed');
-    if (sf) sf.addEventListener('click', saveFixed);
+    // السائق: السهم بيفتح القائمة ، وزرار الإضافة/التعديل وزرار الشيل تحت بياناته
+    var pick = $('drv-pick');
+    if (pick) {
+      delArm = NO_ARM;
+      drvRefresh();
+      bindDriverName(el.form.querySelector('[data-k="driver.name"]'));
+      pick.addEventListener('change', pickDriver);
+      pick.addEventListener('blur', function () { setTimeout(drvRefresh, 0); });
+      $('btn-drv-save').addEventListener('click', saveDriver);
+      $('btn-drv-del').addEventListener('click', removeDriver);
+    }
 
     var add = document.getElementById('btn-add-row');
     if (add) add.addEventListener('click', addRow);
@@ -1093,7 +1235,8 @@
     toast: toast
   };
 
+  moveOldFixed();
   renderHome();
   show('home');
-  if (SY) pullFixed();
+  pullDrivers();
 })();

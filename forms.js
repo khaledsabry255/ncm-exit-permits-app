@@ -112,45 +112,5 @@ window.FORMS = [
   }
 ];
 
-/* ============================================================
-   الإقرارات — بيتكتب فيها التاريخ والجداول بس
-   ============================================================ */
-function emptyDeclItems() {
-  return [{ desc: '' }, { desc: '' }, { desc: '' }, { desc: '' }];
-}
-
-window.FORMS.push(
-  {
-    id: 'nonconf',
-    kind: 'decl',
-    short: 'غير مطابق للمواصفات',
-    name: 'إقرار غير مطابق للمواصفات',
-    color: '#c22f2f',
-    icon: 'reject',
-    fixed: false,
-    items: emptyDeclItems(),
-    driver: { name: '', id: '', car: '' }
-  },
-  {
-    id: 'maint',
-    kind: 'decl',
-    short: 'للصيانة والعودة',
-    name: 'إقرار للصيانة والعودة',
-    color: '#b5701b',
-    icon: 'wrench',
-    fixed: false,
-    items: emptyDeclItems(),
-    driver: { name: '', id: '', car: '' }
-  },
-  {
-    id: 'endwork',
-    kind: 'decl',
-    short: 'لإنتهاء الأعمال',
-    name: 'إقرار لإنتهاء الأعمال',
-    color: '#13866f',
-    icon: 'done',
-    fixed: false,
-    items: emptyDeclItems(),
-    driver: { name: '', id: '', car: '' }
-  }
-);
+/* الإقرارات التلاتة (غير مطابق / صيانة وعودة / إنتهاء أعمال) اتشالت 28/12/2026 —
+   خالد: «مبقتش بتتعمل». لو رجعت: رجّع window.FORMS.push من git ، الخلفيات وملفات الورد لسه موجودة */

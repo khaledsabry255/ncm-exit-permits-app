@@ -191,6 +191,11 @@ main { max-width: 640px; margin: 0 auto; }
 .tile .k { font-size: clamp(10.5px, 1.6vh, 12.5px); color: var(--muted); font-weight: 600; }
 .tile .n { font-size: clamp(17px, 2.9vh, 22px); font-weight: 800; color: var(--ink); margin-top: 1px; line-height: 1.25; }
 .tile.wide .n { font-size: clamp(14px, 2.3vh, 18px); }
+/* التصاريح الأربعة لوحدهم في الشاشة: الأيقونة والاسم أكبر على قد المربع */
+.grid.permits .tile { gap: clamp(8px, 1.7vh, 16px); }
+.grid.permits .tile .ico { width: clamp(46px, 8.6vh, 78px); height: clamp(46px, 8.6vh, 78px); }
+.grid.permits .tile .k { font-size: clamp(12px, 1.8vh, 15px); }
+.grid.permits .tile .n { font-size: clamp(20px, 3.4vh, 30px); }
 /* الإقرارات التلاتة جنب بعض في صف واحد */
 .grid.decls { grid-template-columns: repeat(3, 1fr); gap: clamp(6px, 1.2vh, 12px); }
 .grid.decls .tile { padding: 6px 4px 9px; border-radius: 18px; }
@@ -507,7 +512,57 @@ main { max-width: 640px; margin: 0 auto; }
 .addrow svg { width: 20px; height: 20px; stroke-width: 2.6; }
 .addrow[hidden] { display: none; }
 .addrow:active { transform: scale(.98); }
-.savefixed { margin-top: 2px; animation: rise .3s ease both; }
+.savedrv { margin-top: 2px; animation: rise .3s ease both; }
+
+/* اسم السائق: السهم اللي جوّه الصندوق بيفتح قائمة السواقين (طلب خالد)
+   القائمة فوق الصندوق كله ومش باينة ، ومقصوصة على السهم بس —
+   فباقي الصندوق بيفضل للكتابة ، والقائمة بتفتح بعرض الصندوق كله */
+.pickbox { position: relative; }
+.pickbox input { padding-left: 52px; padding-right: 52px; }
+.pickbox select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  clip-path: inset(0 0 0 calc(100% - 52px));
+}
+.pickbox .arr {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  width: 38px;
+  height: 38px;
+  margin-top: -19px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--c, var(--brand)) 13%, #fff);
+  color: var(--c, var(--brand));
+  pointer-events: none;
+  transition: transform .12s ease, background .12s ease;
+}
+.pickbox .arr svg { width: 20px; height: 20px; stroke-width: 2.8; }
+.pickbox select:hover + .arr { background: color-mix(in srgb, var(--c, var(--brand)) 22%, #fff); }
+.pickbox select:active + .arr { transform: scale(.88); }
+.pickbox select:focus-visible + .arr { box-shadow: 0 0 0 3px color-mix(in srgb, var(--c, var(--brand)) 40%, transparent); }
+
+.drvdel {
+  display: block;
+  margin: 0 auto 10px;
+  padding: 9px 18px;
+  border: none;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform .12s ease, background .15s ease, color .15s ease;
+  animation: rise .3s ease both;
+}
+.drvdel[hidden] { display: none; }
+.drvdel:active { transform: scale(.96); }
+.drvdel.sure { background: #fbeceb; color: var(--danger); }
 
 /* اختيار «بدون عودة / عودة» — أزرق متوسط */
 .seg {
