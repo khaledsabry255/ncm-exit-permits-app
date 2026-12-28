@@ -51,6 +51,7 @@ window.FORMS = [
     color: '#3d8f3b',
     icon: 'truck',
     fixed: true,
+    askDriver: true,          // بيفتح من غير سائق ، وهو اللي يختار (طلب خالد 28/12)
     startNo: 1,
     unloadPlace: 'المقلب الصحى العمومى لمدينة الضبعة',
     purpose: 'التخلص الأمن من المخلفات',

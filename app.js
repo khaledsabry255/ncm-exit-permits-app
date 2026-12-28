@@ -274,7 +274,7 @@
     state.rows = 1; // التصريح العام والإقرارات بيبدأوا بصنف واحد
     state.saved = false; state.carried = false;
     state.manualNo = false;
-    state.drvPicked = false;
+    state.drvPicked = !!f.askDriver;   // الردش: أي سائق على الشاشة هو اللي اختاره
     document.body.style.setProperty('--c', f.color);
     renderForm();
     show('form');
@@ -340,7 +340,8 @@
 
      كل تصريح من التلاتة ليه قائمة سواقين: السهم اللي على صندوق الاسم بيفتحها ،
      والاختيار بيملا كل بيانات السائق والعربية. والتصريح بيفتح على آخر سواق
-     اتختار فيه على نفس الجهاز.
+     اتختار فيه على نفس الجهاز — إلا الردش (askDriver في forms.js): بيفتح من
+     غير سائق وهو اللي يختار كل مرة («ميقفش على سواق معين»).
 
      الأصلي جوّه الـ APK (drivers.js) ، واللي بيتضاف أو يتعدّل أو يتشال
      **مشترك بين كل الموبايلات والكمبيوتر** (لو sync.js موجود):
@@ -396,6 +397,7 @@
   // السائق اللي التصريح بيفتح عليه: آخر واحد اتختار هنا ، وإلا الأول في القائمة
   function defaultDriver(f) {
     if (!f.fixed) return clone(f.driver);
+    if (f.askDriver) return cleanDriver(null);
     var list = driversOf(f);
     return cleanDriver(findDrv(list, lsGet(LS_DLAST + f.id, '')) || list[0]);
   }
@@ -610,6 +612,17 @@
     setDriver(defaultDriver(f));
     toast('السائق اتشال من القائمة');
     drvSend();
+  }
+
+  /* الردش بيفتح من غير سائق: لو نسي يختار ، الورقة كانت هتطلع «لا يوجد» في كل
+     بيانات السائق وتاخد رقم — فبيقف هنا (قبل عرض الورقة ، وقبل الحفظ والطباعة
+     في نسخة الكمبيوتر) */
+  function needDriver() {
+    if (!state.form || !state.form.askDriver || norm(state.data.driver.name)) return false;
+    toast('اختار السائق الأول');
+    var box = el.form.querySelector('.pickbox');
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return true;
   }
 
   /* السائق الثابت اللي كان محفوظ على الجهاز بالطريقة القديمة (واحد بس لكل تصريح)
@@ -1178,6 +1191,7 @@
   });
   $('btn-preview').addEventListener('click', function () {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (needDriver()) return;
     refreshNoIfTaken();
     show('preview');
     renderPreview();
@@ -1227,6 +1241,7 @@
     sheetData: sheetData,
     exportAs: exportAs,
     refreshNoIfTaken: refreshNoIfTaken,
+    needDriver: needDriver,
     updateNextBtn: updateNextBtn,
     markSaved: markSaved,
     claimNo: claimNo,
